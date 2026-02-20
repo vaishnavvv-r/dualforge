@@ -1,0 +1,20 @@
+# DualForge Pipeline Configuration
+# These settings control how the coder and validator agents are invoked.
+
+coder:
+  agent: claude
+  command: "claude"
+  flags: ["-p", "--dangerously-skip-permissions"]
+  timeout: 1800000  # 30 minutes in ms
+
+validator:
+  agent: gemini
+  command: "gemini"
+  flags: ["-p", "--yolo"]
+  timeout: 1800000  # 30 minutes in ms
+
+pipeline:
+  max_iterations: 5          # Max coder↔validator rounds per module
+  approval_threshold: 8      # Score needed for auto-approval
+  test_command: "npm test"   # Command to run tests
+  auto_resume: true          # Automatically resume from last state on restart

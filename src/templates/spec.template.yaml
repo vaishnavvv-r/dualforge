@@ -1,0 +1,63 @@
+# DualForge Project Specification
+# Edit this file to describe your project, then run: dualforge run
+
+project:
+  name: my-project
+  description: "Describe your project here"
+  version: "1.0.0"
+
+# What tech stack are you using?
+stack:
+  language: TypeScript
+  runtime: "Node.js 20"
+  framework: ""
+  testing: vitest
+
+# How is the code organized?
+architecture:
+  pattern: clean-architecture
+  description: "Layered architecture with clear separation of concerns"
+  layers:
+    - entities
+    - use-cases
+    - interfaces
+    - infrastructure
+
+# Define each module to be built, in dependency order.
+# The coder will implement each module; the validator will review it.
+modules:
+  - id: core
+    name: Core Module
+    path: src/core/
+    depends_on: []
+    description: "Core business logic — entities, use cases, business rules"
+    deliverables:
+      - "Entity definitions with TypeScript interfaces"
+      - "Use case implementations"
+      - "Business rule validation"
+    test_requirements:
+      - "Unit test each entity"
+      - "Unit test each use case"
+      - "Test edge cases: empty inputs, invalid states"
+
+  # Add more modules here. Example:
+  # - id: api
+  #   name: API Layer
+  #   path: src/api/
+  #   depends_on: [core]
+  #   description: "REST API endpoints"
+  #   deliverables:
+  #     - "Route handlers"
+  #     - "Request validation middleware"
+  #     - "Error handling middleware"
+  #   test_requirements:
+  #     - "Integration tests for each endpoint"
+  #     - "Test error responses"
+
+# Pipeline settings
+validation_rules:
+  max_iterations: 5          # Max rounds per module before escalating to human
+  approval_threshold: 8      # Minimum score (out of 10) to approve a module
+  required_checks:
+    - tests_pass             # All tests must pass
+    - no_critical_issues     # No critical issues flagged by validator

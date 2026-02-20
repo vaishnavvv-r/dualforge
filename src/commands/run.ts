@@ -1,0 +1,84 @@
+import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { parseSpecFile } from '../spec/spec-parser.js'
+import { Orchestrator } from '../orchestrator/orchestrator.js'
+import { ClaudeAgent } from '../agents/claude-agent.js'
+import { GeminiAgent } from '../agents/gemini-agent.js'
+import { detectClis, formatMissingClis } from '../utils/cli-detector.js'
+import { logger } from '../utils/logger.js'
+
+export async function run(): Promise<void> {
+  const cwd = process.cwd()
+  const specPath = join(cwd, '.dualforge', 'spec.yaml')
+
+  // Check spec exists
+  if (!existsSync(specPath)) {
+    logger.error('No spec found. Run "dualforge init" first.')
+    process.exit(1)
+  }
+
+  // Check CLIs are installed
+  logger.startSpinner('Checking CLI tools...')
+  const cliStatus = await detectClis()
+  logger.stopSpinner()
+
+  const missingClis = formatMissingClis(cliStatus)
+  if (missingClis.length > 0) {
+    for (const msg of missingClis) {
+      logger.error(msg)
+    }
+    process.exit(1)
+  }
+
+  // Parse spec
+  logger.startSpinner('Parsing spec.yaml...')
+  let spec
+  try {
+    spec = await parseSpecFile(specPath)
+    logger.stopSpinner('Spec parsed successfully')
+  } catch (error) {
+    logger.failSpinner('Failed to parse spec.yaml')
+    logger.error((error as Error).message)
+    process.exit(1)
+  }
+
+  // Run orchestrator
+  logger.info(`Starting DualForge pipeline for "${spec.project.name}"`)
+  logger.info(`Modules: ${spec.modules.map((m) => m.id).join(', ')}`)
+  logger.info(`Max iterations per module: ${spec.validation_rules.max_iterations}`)
+  logger.info(`Approval threshold: ${spec.validation_rules.approval_threshold}/10`)
+  logger.info('')
+
+  const orchestrator = new Orchestrator({
+    projectDir: cwd,
+    spec,
+    coderAgent: new ClaudeAgent(),
+    validatorAgent: new GeminiAgent(),
+    onLog: (level, message) => logger[level](message),
+    onSpinnerStart: (msg) => logger.startSpinner(msg),
+    onSpinnerStop: () => logger.stopSpinner(),
+  })
+
+  const results = await orchestrator.run()
+
+  // Print summary
+  logger.info('')
+  logger.info('═══ Pipeline Summary ═══')
+  const headers = ['Module', 'Status', 'Rounds', 'Score']
+  const rows = results.map((r) => [
+    r.moduleId,
+    r.approved ? 'APPROVED' : r.escalated ? 'ESCALATED' : 'FAILED',
+    String(r.rounds),
+    r.finalScore ? `${r.finalScore}/10` : '-',
+  ])
+  logger.table(headers, rows)
+
+  const allApproved = results.every((r) => r.approved)
+  logger.info('')
+  if (allApproved) {
+    logger.success('All modules approved! Pipeline complete.')
+  } else {
+    const escalated = results.filter((r) => r.escalated).length
+    logger.warn(`${escalated} module(s) need human review. Run "dualforge report <module>" to see feedback.`)
+  }
+}
