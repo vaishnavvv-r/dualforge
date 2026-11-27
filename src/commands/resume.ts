@@ -3,10 +3,13 @@ import { existsSync } from 'node:fs'
 import { parseSpecFile } from '../spec/spec-parser.js'
 import { StateManager } from '../state/state-manager.js'
 import { Orchestrator } from '../orchestrator/orchestrator.js'
-import { ClaudeAgent } from '../agents/claude-agent.js'
+import { HuggingFaceAgent } from '../agents/huggingface-agent.js'
 import { GeminiAgent } from '../agents/gemini-agent.js'
 import { detectClis, formatMissingClis } from '../utils/cli-detector.js'
 import { logger } from '../utils/logger.js'
+import { loadConfig } from '../config.js'
+import { GroqAgent } from '../agents/groq-agent.js'
+import { OpenRouterAgent } from '../agents/openrouter-agent.js'
 
 export async function resume(): Promise<void> {
   const cwd = process.cwd()
@@ -53,10 +56,12 @@ export async function resume(): Promise<void> {
   logger.info(`Modules to process: ${pendingModules.join(', ')}`)
   logger.info('')
 
+  const configured = await loadConfig(cwd)
+  const coderAgent = configured.coder.provider === 'groq' ? new GroqAgent({ model: configured.coder.model, timeoutMs: configured.coder.timeoutMs, retries: configured.coder.retries }) : configured.coder.provider === 'openrouter' ? new OpenRouterAgent({ model: configured.coder.model, baseUrl: configured.coder.baseUrl, maxTokens: configured.coder.maxTokens, timeoutMs: configured.coder.timeoutMs, retries: configured.coder.retries }) : new HuggingFaceAgent({ model: configured.coder.model, timeoutMs: configured.coder.timeoutMs, retries: configured.coder.retries })
   const orchestrator = new Orchestrator({
     projectDir: cwd,
-    spec,
-    coderAgent: new ClaudeAgent(),
+    spec: { ...spec, validation_rules: { ...spec.validation_rules, ...configured.validation_rules, required_checks: configured.validation_rules.required_checks?.length ? configured.validation_rules.required_checks : spec.validation_rules.required_checks } },
+    coderAgent,
     validatorAgent: new GeminiAgent(),
     onLog: (level, message) => logger[level](message),
     onSpinnerStart: (msg) => logger.startSpinner(msg),

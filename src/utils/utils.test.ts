@@ -8,10 +8,9 @@ describe('formatMissingClis', () => {
   })
 
   it('should return error for missing claude', () => {
-    const errors = formatMissingClis({ claude: false, gemini: true })
+    const errors = formatMissingClis({ huggingface: false, gemini: true })
     expect(errors).toHaveLength(1)
-    expect(errors[0]).toContain('Claude Code CLI not found')
-    expect(errors[0]).toContain('@anthropic-ai/claude-code')
+    expect(errors[0]).toContain('HF_TOKEN and HF_MODEL are required')
   })
 
   it('should return error for missing gemini', () => {

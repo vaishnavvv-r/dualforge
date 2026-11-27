@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: dualforge-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: FRONTEND_URL
+        sync: false
+databases:
+  - name: dualforge-postgres
+    databaseName: dualforge
+    user: dualforge

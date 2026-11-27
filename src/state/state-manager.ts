@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, rename, copyFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import type { DualForgeSpec, ModuleStatus } from '../spec/spec-types.js'
@@ -8,6 +8,8 @@ export interface ModuleState {
   rounds: number
   scores: number[]
   approved_at: string | null
+  failure_reason?: string | null
+  last_execution?: { coder: string; validator: string; tests: boolean; at: string }
 }
 
 export interface PipelineState {
@@ -16,6 +18,8 @@ export interface PipelineState {
   current_module: string | null
   current_round: number
   modules: Record<string, ModuleState>
+  status?: 'running' | 'completed' | 'failed' | 'paused'
+  updated_at?: string
 }
 
 export class StateManager {
@@ -33,6 +37,7 @@ export class StateManager {
         rounds: 0,
         scores: [],
         approved_at: null,
+        failure_reason: null,
       }
     }
 
@@ -42,6 +47,8 @@ export class StateManager {
       current_module: null,
       current_round: 0,
       modules,
+      status: 'running',
+      updated_at: new Date().toISOString(),
     }
 
     await this.save(state)
@@ -50,7 +57,9 @@ export class StateManager {
 
   async load(): Promise<PipelineState> {
     const content = await readFile(this.statePath, 'utf-8')
-    return JSON.parse(content) as PipelineState
+    const state = JSON.parse(content) as PipelineState
+    this.validate(state)
+    return state
   }
 
   async save(state: PipelineState): Promise<void> {
@@ -58,7 +67,12 @@ export class StateManager {
     if (!existsSync(dir)) {
       await mkdir(dir, { recursive: true })
     }
-    await writeFile(this.statePath, JSON.stringify(state, null, 2), 'utf-8')
+    const backup = `${this.statePath}.bak`
+    if (existsSync(this.statePath)) await copyFile(this.statePath, backup)
+    const temp = `${this.statePath}.${process.pid}.tmp`
+    state.updated_at = new Date().toISOString()
+    await writeFile(temp, JSON.stringify(state, null, 2), 'utf-8')
+    await rename(temp, this.statePath)
   }
 
   async exists(): Promise<boolean> {
@@ -95,5 +109,16 @@ export class StateManager {
       throw new Error(`Module "${moduleId}" not found in state`)
     }
     return state.modules[moduleId]
+  }
+
+  private validate(state: PipelineState): void {
+    if (!state || typeof state.project !== 'string' || !state.modules || typeof state.modules !== 'object') {
+      throw new Error('Invalid DualForge state: expected project and modules')
+    }
+    for (const [id, mod] of Object.entries(state.modules)) {
+      if (!['pending', 'in_progress', 'approved', 'failed', 'escalated'].includes(mod.status) || !Number.isInteger(mod.rounds)) {
+        throw new Error(`Invalid state for module "${id}"`)
+      }
+    }
   }
 }

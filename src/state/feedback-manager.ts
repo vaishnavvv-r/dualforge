@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, readdir, rename } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -8,6 +8,8 @@ export interface FeedbackReport {
   score: number
   status: 'APPROVED' | 'NEEDS_REVISION'
   content: string
+  generatedAt?: string
+  valid?: boolean
 }
 
 export class FeedbackManager {
@@ -30,7 +32,9 @@ export class FeedbackManager {
   async writeFeedback(moduleId: string, round: number, content: string): Promise<string> {
     await this.ensureDir()
     const filePath = this.getFeedbackPath(moduleId, round)
-    await writeFile(filePath, content, 'utf-8')
+    const temp = `${filePath}.${process.pid}.tmp`
+    await writeFile(temp, content, 'utf-8')
+    await rename(temp, filePath)
     return filePath
   }
 
@@ -47,7 +51,7 @@ export class FeedbackManager {
     const files = await readdir(this.feedbackDir)
     const moduleFiles = files
       .filter((f) => f.startsWith(`${moduleId}-r`) && f.endsWith('.md'))
-      .sort()
+      .sort((a, b) => this.extractRound(a) - this.extractRound(b))
 
     if (moduleFiles.length === 0) return null
 
@@ -85,6 +89,7 @@ export class FeedbackManager {
       score,
       status,
       content,
+      valid: score >= 0 && score <= 10 && /Status:\s*(APPROVED|NEEDS_REVISION)/i.test(content),
     }
   }
 

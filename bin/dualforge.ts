@@ -1,3 +1,4 @@
+import 'dotenv/config'
 import { Command } from 'commander'
 import { init } from '../src/commands/init.js'
 import { run } from '../src/commands/run.js'
@@ -8,7 +9,7 @@ import { approve } from '../src/commands/approve.js'
 
 const program = new Command()
   .name('dualforge')
-  .description('Dual-agent AI coding pipeline: Claude codes, Gemini validates')
+  .description('Dual-agent AI coding pipeline: Hugging Face codes, Gemini validates')
   .version('1.0.0')
 
 program

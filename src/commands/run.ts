@@ -2,10 +2,13 @@ import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { parseSpecFile } from '../spec/spec-parser.js'
 import { Orchestrator } from '../orchestrator/orchestrator.js'
-import { ClaudeAgent } from '../agents/claude-agent.js'
+import { HuggingFaceAgent } from '../agents/huggingface-agent.js'
 import { GeminiAgent } from '../agents/gemini-agent.js'
 import { detectClis, formatMissingClis } from '../utils/cli-detector.js'
 import { logger } from '../utils/logger.js'
+import { loadConfig } from '../config.js'
+import { GroqAgent } from '../agents/groq-agent.js'
+import { OpenRouterAgent } from '../agents/openrouter-agent.js'
 
 export async function run(): Promise<void> {
   const cwd = process.cwd()
@@ -41,6 +44,7 @@ export async function run(): Promise<void> {
     logger.error((error as Error).message)
     process.exit(1)
   }
+  if (!spec) return
 
   // Run orchestrator
   logger.info(`Starting DualForge pipeline for "${spec.project.name}"`)
@@ -49,10 +53,12 @@ export async function run(): Promise<void> {
   logger.info(`Approval threshold: ${spec.validation_rules.approval_threshold}/10`)
   logger.info('')
 
+  const configured = await loadConfig(cwd)
+  const coderAgent = configured.coder.provider === 'groq' ? new GroqAgent({ model: configured.coder.model, timeoutMs: configured.coder.timeoutMs, retries: configured.coder.retries }) : configured.coder.provider === 'openrouter' ? new OpenRouterAgent({ model: configured.coder.model, baseUrl: configured.coder.baseUrl, maxTokens: configured.coder.maxTokens, timeoutMs: configured.coder.timeoutMs, retries: configured.coder.retries }) : new HuggingFaceAgent({ model: configured.coder.model, timeoutMs: configured.coder.timeoutMs, retries: configured.coder.retries })
   const orchestrator = new Orchestrator({
     projectDir: cwd,
-    spec,
-    coderAgent: new ClaudeAgent(),
+    spec: { ...spec, validation_rules: { ...spec.validation_rules, ...configured.validation_rules, required_checks: configured.validation_rules.required_checks?.length ? configured.validation_rules.required_checks : spec.validation_rules.required_checks } },
+    coderAgent,
     validatorAgent: new GeminiAgent(),
     onLog: (level, message) => logger[level](message),
     onSpinnerStart: (msg) => logger.startSpinner(msg),

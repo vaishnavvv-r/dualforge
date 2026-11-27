@@ -15,4 +15,9 @@ export default defineConfig([
     dts: true,
     target: 'node20',
   },
+  {
+    entry: { server: 'src/server.ts' },
+    format: ['esm'],
+    target: 'node20',
+  },
 ])

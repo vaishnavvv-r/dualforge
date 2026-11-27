@@ -1,11 +1,11 @@
 # DualForge Pipeline Configuration
-# These settings control how the coder and validator agents are invoked.
+# These settings control the agents, quality gates and safe execution policy.
 
 coder:
-  agent: claude
-  command: "claude"
-  flags: ["-p", "--dangerously-skip-permissions"]
-  timeout: 1800000  # 30 minutes in ms
+  agent: openrouter
+  model: ""
+  timeout: 120000
+  retries: 3
 
 validator:
   agent: gemini
@@ -18,3 +18,8 @@ pipeline:
   approval_threshold: 8      # Score needed for auto-approval
   test_command: "npm test"   # Command to run tests
   auto_resume: true          # Automatically resume from last state on restart
+  typecheck_command: "npx tsc --noEmit"
+  lint_command: "npm run lint --if-present"
+  security_command: "npm audit --audit-level=high --omit=dev"
+  execution_timeout: 300000
+  allowed_commands: ["npm", "npx", "node", "git"]

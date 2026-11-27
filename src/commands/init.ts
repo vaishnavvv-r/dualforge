@@ -134,10 +134,10 @@ validation_rules:
       return `# DualForge Pipeline Configuration
 
 coder:
-  agent: claude
-  command: "claude"
-  flags: ["-p", "--dangerously-skip-permissions"]
-  timeout: 1800000  # 30 minutes
+  agent: huggingface
+  model: ""
+  timeout: 120000
+  retries: 3
 
 validator:
   agent: gemini

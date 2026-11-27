@@ -2,10 +2,10 @@
 # These settings control how the coder and validator agents are invoked.
 
 coder:
-  agent: claude
-  command: "claude"
-  flags: ["-p", "--dangerously-skip-permissions"]
-  timeout: 1800000  # 30 minutes in ms
+  agent: openrouter
+  model: ""
+  timeout: 120000
+  retries: 3
 
 validator:
   agent: gemini

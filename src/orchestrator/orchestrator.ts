@@ -1,10 +1,13 @@
 import { execa } from 'execa'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Agent } from '../agents/base-agent.js'
 import { PromptBuilder, type TestResult } from '../agents/prompt-builder.js'
 import { FeedbackManager } from '../state/feedback-manager.js'
 import { StateManager } from '../state/state-manager.js'
 import type { DualForgeSpec, ModuleConfig, ValidationRules } from '../spec/spec-types.js'
 import { topologicalSort } from './module-queue.js'
+import { runQualityGates, type QualityGateResult } from './quality-gates.js'
 
 export interface ModuleResult {
   moduleId: string
@@ -12,6 +15,7 @@ export interface ModuleResult {
   escalated: boolean
   rounds: number
   finalScore: number
+  blockedReason?: string
 }
 
 export interface OrchestratorConfig {
@@ -60,6 +64,15 @@ export class Orchestrator {
     }
 
     for (const mod of sortedModules) {
+      const state = await this.stateManager.load()
+      const blockedDependency = mod.depends_on.find((dep) => state.modules[dep]?.status !== 'approved')
+      if (blockedDependency) {
+        const reason = `Dependency "${blockedDependency}" is not approved`
+        await this.stateManager.updateModule(mod.id, { status: 'failed', failure_reason: reason })
+        results.push({ moduleId: mod.id, approved: false, escalated: false, rounds: 0, finalScore: 0, blockedReason: reason })
+        this.log('error', `${mod.id} blocked: ${reason}`)
+        continue
+      }
       if (skipApproved) {
         const modState = await this.stateManager.getModuleState(mod.id)
         if (modState.status === 'approved') {
@@ -87,7 +100,8 @@ export class Orchestrator {
   }
 
   async runModule(module: ModuleConfig): Promise<ModuleResult> {
-    let round = 1
+    const prior = await this.stateManager.getModuleState(module.id)
+    let round = prior.status === 'in_progress' ? Math.max(1, prior.rounds + 1) : 1
     let approved = false
     const scores: number[] = []
 
@@ -105,16 +119,21 @@ export class Orchestrator {
       const coderPrompt = await this.promptBuilder.buildCoderPrompt(module, round, feedback)
 
       // 3. Run Coder
-      this.spinnerStart(`[Claude Code] Implementing ${module.id} (Round ${round})`)
+      this.spinnerStart(`[${this.config.coderAgent.name}] Implementing ${module.id} (Round ${round})`)
       const coderResult = await this.config.coderAgent.execute(coderPrompt, this.config.projectDir)
       this.spinnerStop()
 
       if (!coderResult.success) {
         this.log('error', `Coder failed for ${module.id} (Round ${round}): ${coderResult.output.slice(0, 200)}`)
+        await this.stateManager.updateModule(module.id, { status: 'failed', rounds: round, failure_reason: 'Coding agent failed' })
+        return { moduleId: module.id, approved: false, escalated: false, rounds: round, finalScore: 0 }
       }
 
       // 4. Run tests
       const testResult = await this.runTests(module.path)
+      const qualityGates = await runQualityGates(this.rules, this.config.projectDir)
+      const testsGate = qualityGates.find((gate) => gate.name === 'tests_pass' || gate.name === 'unit_tests')
+      if (testsGate) testResult.passed = testResult.passed && testsGate.passed
 
       // 5. Build validator prompt
       const validatorPrompt = await this.promptBuilder.buildValidatorPrompt(module, round, testResult)
@@ -126,27 +145,32 @@ export class Orchestrator {
 
       if (!validatorResult.success) {
         this.log('error', `Validator failed for ${module.id} (Round ${round}): ${validatorResult.output.slice(0, 200)}`)
+        await this.stateManager.updateModule(module.id, { status: 'failed', rounds: round, failure_reason: 'Validation agent failed' })
+        return { moduleId: module.id, approved: false, escalated: false, rounds: round, finalScore: 0 }
       }
 
       // 7. Parse feedback
-      const review = await this.feedbackManager.getLatestFeedback(module.id)
+      const reportContent = await this.feedbackManager.readFeedback(module.id, round)
+      const review = reportContent ? this.feedbackManager.parseFeedback(module.id, round, reportContent) : null
       const score = review?.score ?? 0
-      const reviewApproved = review?.status === 'APPROVED'
+      const reviewApproved = review?.valid === true && review.status === 'APPROVED'
       scores.push(score)
+      const mandatoryChecksPass = this.mandatoryChecksPass(testResult, qualityGates, review)
 
       // 8. Update state
       await this.stateManager.updateModule(module.id, {
-        status: reviewApproved && score >= this.rules.approval_threshold ? 'approved' : 'in_progress',
+        status: reviewApproved && mandatoryChecksPass && score >= this.rules.approval_threshold ? 'approved' : 'in_progress',
         rounds: round,
         scores: [...scores],
+        last_execution: { coder: coderResult.success ? 'success' : 'failed', validator: validatorResult.success ? 'success' : 'failed', tests: mandatoryChecksPass, at: new Date().toISOString() },
       })
 
       // 9. Check approval
-      if (score >= this.rules.approval_threshold && reviewApproved) {
+      if (score >= this.rules.approval_threshold && reviewApproved && mandatoryChecksPass) {
         approved = true
         this.log('success', `${module.id} approved in round ${round} (score: ${score}/10)`)
       } else {
-        this.log('warn', `${module.id} needs revision (score: ${score}/10, round ${round}/${this.rules.max_iterations})`)
+        this.log('warn', `${module.id} needs revision (score: ${score}/10, round ${round}/${this.rules.max_iterations}; quality gates: ${mandatoryChecksPass ? 'passed' : 'failed'})`)
         round++
       }
     }
@@ -172,9 +196,25 @@ export class Orchestrator {
     }
   }
 
+  private mandatoryChecksPass(testResult: TestResult, gates: QualityGateResult[], review: { status: string; valid?: boolean } | null): boolean {
+    for (const check of this.rules.required_checks) {
+      if (check === 'tests_pass' && !testResult.passed) return false
+      if (check === 'no_critical_issues' && review?.status !== 'APPROVED') return false
+      const gate = gates.find((item) => item.name === check)
+      if (gate && !gate.passed) return false
+      if (!gate && !['tests_pass', 'no_critical_issues'].includes(check)) return false
+    }
+    return true
+  }
+
   private async runTests(modulePath: string): Promise<TestResult> {
     try {
-      const result = await execa('npm', ['test', '--', `--filter=${modulePath}`], {
+      if (!this.rules.test_command && !existsSync(join(this.config.projectDir, 'package.json'))) {
+        return { passed: true, output: 'No configured test command or package manifest; test gate not applicable.', testsRun: 0, testsPassed: 0 }
+      }
+      const configured = this.rules.test_command ?? 'npm test -- --run'
+      const [command, ...args] = configured.split(/\s+/)
+      const result = await execa(command, args, {
         cwd: this.config.projectDir,
         reject: false,
         timeout: 5 * 60 * 1000, // 5 minute timeout for tests

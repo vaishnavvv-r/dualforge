@@ -41,6 +41,12 @@ export interface ValidationRules {
   max_iterations: number
   approval_threshold: number
   required_checks: string[]
+  test_command?: string
+  typecheck_command?: string
+  lint_command?: string
+  security_command?: string
+  execution_timeout?: number
+  allowed_commands?: string[]
 }
 
 export type ModuleStatus = 'pending' | 'in_progress' | 'approved' | 'failed' | 'escalated'
